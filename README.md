@@ -9,6 +9,8 @@ and pushes it only after you approve the exact commit.
 
 *The Approval Gate judging tool calls before they run — safe reads pass silently, releases ask first, credential reads and pipe-to-shell are denied outright.*
 
+**Case study:** [Shipping a daily AI Short through a review gate](docs/case-studies/daily-ai-short-gemini-titanium.md) — the same gate pattern (verify first, Blocking/Critical/Major must be zero) applied to a twice-a-day video publishing cadence.
+
 New in 1.2.0: the **Approval Gate** plugin. The same promise — nothing ships until you
 approve — now also guards individual tool calls. A deterministic PreToolUse hook (regexes,
 path resolution, allow-lists; no LLM, no network) decides *allow / ask / deny* for every
