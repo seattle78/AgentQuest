@@ -5,6 +5,10 @@ nobody approved. You talk to one **conductor** window. It hands each change to i
 session** in an isolated git worktree, and one **release manager** integrates the finished work
 and pushes it only after you approve the exact commit.
 
+![Approval Gate judging four tool calls: git status allowed, npm publish asks, pipe-to-shell and credential reads denied](docs/approval-gate-demo.gif)
+
+*The Approval Gate judging tool calls before they run — safe reads pass silently, releases ask first, credential reads and pipe-to-shell are denied outright.*
+
 New in 1.2.0: the **Approval Gate** plugin. The same promise — nothing ships until you
 approve — now also guards individual tool calls. A deterministic PreToolUse hook (regexes,
 path resolution, allow-lists; no LLM, no network) decides *allow / ask / deny* for every
