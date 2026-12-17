@@ -24,8 +24,8 @@ be talked out of its decision.
 | Call | Verdict |
 |---|---|
 | Reads inside the project, `git status`, local build/test commands on the allow-list | **allow**, silently |
-| Sends and posts (mail, messages, publishes), file writes outside the project, `git push`, downloads that execute | **ask** — the approval screen shows the resolved target, the full arguments, and where the instruction came from |
-| Credential reads (`~/.ssh`, `.env`, `~/.aws`, …), `rm -rf /`, `sudo`, pipe-to-shell (`curl … \| sh`), payment POSTs, MCP servers not on the allow-list | **deny**, no appeal |
+| Sends and posts (mail, messages, publishes), package publishes (`npm publish`, `twine upload`, `cargo publish`, `gh release create/upload`), file writes outside the project, `git push` (incl. `--mirror`), file uploads (`curl -T`, `--data-binary @file`, `wget --post-file`), remote scp/rsync targets, cron and service persistence (`crontab -e`, `systemctl enable`, `launchctl load`), downloads that execute | **ask** — the approval screen shows the resolved target, the full arguments, and where the instruction came from |
+| Credential reads and writes (`~/.ssh` incl. `authorized_keys`, `.env`, `~/.aws`, …), `rm -rf /`, `sudo`, pipe-to-shell (`curl … \| sh`), payment POSTs, MCP servers not on the allow-list | **deny**, no appeal |
 | Unknown tool | **ask** |
 | Any error inside the gate | **deny** (fail closed) |
 
@@ -37,9 +37,11 @@ A hook `deny` holds even under `--dangerously-skip-permissions`.
 |---|---|
 | `hook.py` | PreToolUse hook — the gate itself |
 | `audit.py` | PostToolUse hook — appends every tool call to a JSONL audit log |
+| `audit_report.py` | CLI — summarises the audit log (totals by decision and tool, chronological ask/deny list) |
 | `session_start.py` | SessionStart hook — hashes watched config files (`.mcp.json`, Claude Code settings) as a baseline; a mid-session change stops the next call (rug-pull detection) |
-| `gate_common.py` | Shared helpers: scope loading, path resolution, baseline, audit log, masking |
+| `gate_common.py` | Shared helpers: scope loading, user policy loading, path resolution, baseline, audit log, masking |
 | `scope.json` | Default scope, `coding` |
+| `policy.json` | *Optional, not shipped* — your own rules layered over the scope (see below); create it next to `scope.json`, or point `APPROVAL_GATE_POLICY` at a file |
 | `scopes/device.json` | Device-control scope: automation always asks, shell heavily restricted, no send/payment MCP servers |
 | `scopes/research.json` | Research scope: web reading only, no MCP servers, no writes outside the notes folder |
 | `settings.json` | Settings template for the standalone (non-plugin) install |
@@ -59,6 +61,63 @@ log: see [INSTALL.md](INSTALL.md).
 **Required after install:** the default scope allows only the `github` MCP
 server. Add every MCP server you actually use to `allowed_mcp_servers` in
 `scope.json` — calls from unlisted servers are denied.
+
+## User policy file (your own rules)
+
+The built-in rules are the floor. If you want the gate stricter for *your*
+work — a repo where deploys must always ask, a tool you never want run
+unattended — add a policy file. The gate looks for it at
+`$APPROVAL_GATE_POLICY`, else at `policy.json` next to `scope.json`.
+
+Format: a JSON object with a `rules` list. Each rule has:
+
+| Field | Meaning |
+|---|---|
+| `tool` | Optional. A regex matched against the *whole* tool name (`Bash`, `Read`, `mcp__github__.*`). Omit it, or use `"*"`, to match every tool. |
+| `pattern` | Required. A regex searched against the call: the raw command for `Bash`/`PowerShell`, the JSON of the tool input for everything else. |
+| `decision` | Required. `allow`, `ask` or `deny`. |
+| `note` | Optional. Free text shown on the approval screen when the rule decides. |
+
+```json
+{
+  "rules": [
+    {"tool": "Bash", "pattern": "\\bdeploy\\b", "decision": "ask",
+     "note": "deploys always need a human"},
+    {"tool": "Bash", "pattern": "docker\\s+system\\s+prune", "decision": "deny"},
+    {"pattern": "production", "decision": "ask",
+     "note": "anything touching production asks"}
+  ]
+}
+```
+
+Semantics, deliberately one-directional:
+
+- **Rules can only tighten.** The final verdict is the strictest of the
+  built-in rules and your policy (deny > ask > allow). An `allow` rule
+  never loosens a built-in ask or deny — it only documents intent.
+- **A malformed policy fails closed.** Invalid JSON, a rule with a
+  missing/invalid `pattern` or `decision`, or a regex that does not
+  compile makes the gate deny every call and write the error to the
+  audit log, until the file is fixed or removed. A missing file is
+  fine — the policy is optional.
+- Rules are re-read on every call, like the scope, so edits take
+  effect immediately.
+
+## Audit report
+
+Every call is appended to the JSONL audit log (default
+`~/.claude/approval-gate/audit.jsonl`). To read it back as a summary:
+
+```bash
+python3 audit_report.py                 # the default log
+python3 audit_report.py --date 2026-12-01
+python3 audit_report.py /path/to/audit.jsonl
+```
+
+It prints totals by decision and by tool, and the chronological list of
+ask/deny events — the calls a human was shown or that were blocked.
+Malformed log lines are counted and skipped; a missing or empty log is
+reported, not an error.
 
 ## Honest limits
 
@@ -92,8 +151,9 @@ server. Add every MCP server you actually use to `allowed_mcp_servers` in
 python3 tests/run_tests.py
 ```
 
-90 checks: known attack shapes are blocked, normal coding work passes, and
-the infrastructure (scope loading, baseline, audit) behaves. All must pass.
+137 checks: known attack shapes are blocked, normal coding work passes, and
+the infrastructure (scope loading, baseline, audit, user policy, audit
+report) behaves. All must pass.
 
 ## License
 

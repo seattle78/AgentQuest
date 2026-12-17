@@ -1,4 +1,4 @@
-# Conductor kit 1.2.0
+# Conductor kit 1.3.0
 
 Run many Claude Code sessions on one repository without losing track or shipping something
 nobody approved. You talk to one **conductor** window. It hands each change to its own **work
@@ -10,6 +10,14 @@ approve — now also guards individual tool calls. A deterministic PreToolUse ho
 path resolution, allow-lists; no LLM, no network) decides *allow / ask / deny* for every
 tool call, so a prompt-injected agent cannot send mail, move money, delete files or read
 credentials without you seeing the exact call first.
+
+New in 1.3.0: the Approval Gate grows up. You can layer your own rules over the built-in
+ones with a **user policy file** (tighten-only: your rules can ask or deny more, never
+less), read the audit log back as a human summary with the new **`audit_report.py`**
+tool, and the built-in coverage now also catches package publishes (`npm publish`,
+`twine upload`, `cargo publish`, `gh release create/upload`), file uploads
+(`curl -T`, `--data-binary @file`, …), `git push --mirror`, and cron / service
+persistence (`crontab -e`, `systemctl enable`, `launchctl load`).
 
 Open `product.html` in a browser for the one-page overview.
 
@@ -69,7 +77,7 @@ If you already have a local install, uninstall it first — see
 Troubleshooting, "Marketplace add fails" and "already installed".
 
 Local install (from a zip, for development only): unzip
-`conductor-kit-1.2.0.zip` anywhere you keep tools, then
+`conductor-kit-1.3.0.zip` anywhere you keep tools, then
 `claude plugin marketplace add ~/tools/conductor-kit` (use the absolute
 path of the folder you unzipped, the one that contains `.claude-plugin/`
 and `plugins/`), then install as above. Restart Claude Code, or start a
@@ -177,7 +185,7 @@ Environment overrides: `CONDUCTOR_KIT_MAIN` (main checkout path) and
   `integrate` needs both gates, a clean worktree and a real commit beyond the base.
 - **Ownership.** A task whose files overlap a live task is queued, never run in parallel.
 
-## Approval Gate (new in 1.2.0)
+## Approval Gate (new in 1.2.0, upgraded in 1.3.0)
 
 The conductor's gates protect the *release*. The Approval Gate plugin protects every
 *tool call*, in any session, conductor or not. It exists because the realistic attack on
@@ -200,6 +208,16 @@ reading credentials. The model cannot be trusted to notice; the gate does not as
 - **Audit + baseline.** Every tool call is appended to a JSONL audit log, and a
   SessionStart hook hashes your MCP and config files; if one changes mid-session, the
   next call stops and asks (rug-pull detection).
+- **Your own rules (1.3.0).** An optional `policy.json` layers per-tool regex rules
+  (allow / ask / deny) over the scope. Rules can only tighten the built-in verdict —
+  never loosen it — and a malformed policy file fails closed. See
+  `plugins/approval-gate/README.md`.
+- **Audit report (1.3.0).** `audit_report.py` turns the JSONL log into a summary:
+  totals by decision and by tool, plus the chronological list of ask/deny events.
+- **Wider coverage (1.3.0).** Package publishes, `gh release` create/upload,
+  `git push --mirror`, file uploads via curl/wget, remote scp/rsync targets, and
+  cron / service persistence now ask instead of slipping through; purely local
+  rsync copies and `crontab -l` no longer over-ask.
 
 Honest limits: the gate cannot see recipients a compromised server adds on its own
 side (for example a BCC added at send time) — the scope allow-list of which MCP servers

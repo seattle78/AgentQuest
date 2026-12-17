@@ -26,6 +26,10 @@ Usage (Claude Code settings.json):
 
 Scope selection: --scope <path|name> | $APPROVAL_GATE_SCOPE |
 active-scope file | scope.json (default: coding).
+User policy: an optional policy.json next to the scope files (or
+$APPROVAL_GATE_POLICY) layers user rules over the scope. Policy rules
+can only tighten the built-in verdict, never loosen it; a malformed
+policy file fails closed (deny + audit log entry).
 Kill switch: $APPROVAL_GATE_DISABLE=1 (emergencies only).
 """
 
@@ -448,6 +452,9 @@ def analyse_subcommand(ctx, sub):
         "gcloud": analyse_cloud_cli,
         "az": analyse_cloud_cli,
         "gh": analyse_gh,
+        "twine": analyse_twine,
+        "cargo": analyse_cargo,
+        "systemctl": analyse_systemctl,
         "stripe": analyse_stripe,
         "security": analyse_security_cli,
         "op": analyse_op_cli,
@@ -612,13 +619,38 @@ def analyse_curl_wget(ctx, argv):
     data = False
     method = None
     output = None
+    upload_file = None  # local file whose *contents* are sent (-T, @file)
     i = 1
     while i < len(argv):
         a = argv[i]
-        if a in ("-d", "--data", "--data-raw", "--data-binary", "--data-urlencode",
-                 "-F", "--form", "-T", "--upload-file", "--post-data", "--post-file"):
+        if a in ("-T", "--upload-file") and prog == "curl":
             data = True
+            if i + 1 < len(argv):
+                upload_file = argv[i + 1]
+                i += 1
+        elif a.startswith("--upload-file="):
+            data = True
+            upload_file = a.split("=", 1)[1]
+        elif a in ("-d", "--data", "--data-raw", "--data-binary",
+                   "--data-urlencode", "--post-data"):
+            data = True
+            if i + 1 < len(argv) and argv[i + 1].startswith("@"):
+                upload_file = argv[i + 1][1:]
+        elif a == "--post-file" and prog == "wget":
+            data = True
+            if i + 1 < len(argv):
+                upload_file = argv[i + 1]
+                i += 1
+        elif a.startswith("--post-file="):
+            data = True
+            upload_file = a.split("=", 1)[1]
         elif a.startswith("--data") or a.startswith("--post-"):
+            data = True
+            if "=" in a:
+                val = a.split("=", 1)[1]
+                if val.startswith("@"):
+                    upload_file = val[1:]
+        elif a in ("-F", "--form"):
             data = True
         elif a in ("-X", "--request") and i + 1 < len(argv):
             method = argv[i + 1].upper()
@@ -626,6 +658,12 @@ def analyse_curl_wget(ctx, argv):
         elif a in ("-o", "--output") and i + 1 < len(argv):
             output = argv[i + 1]
             i += 1
+        elif a == "-O" and prog == "wget" and i + 1 < len(argv):
+            output = argv[i + 1]
+            i += 1
+        elif prog == "wget" and a in ("-T", "--timeout", "-t", "--tries",
+                                      "-w", "--wait"):
+            i += 1  # value-taking wget option, not curl's -T upload
         elif a.startswith("http://") or a.startswith("https://"):
             urls.append(a)
         elif a.startswith("-"):
@@ -641,13 +679,29 @@ def analyse_curl_wget(ctx, argv):
             ctx.deny("download target is a credential / config file", opath)
         elif not gc.is_under(opath, ctx.roots):
             ctx.ask("download target outside the project", opath)
+    # Uploading a credential file is exfiltration regardless of where
+    # it goes -- check before any host rule.
+    upload_path = None
+    if upload_file and upload_file != "-":
+        upload_path = gc.resolve_cmd_path(upload_file, ctx.cwd)
+        if gc.is_credential_path(upload_path):
+            ctx.deny("credential file uploaded via %s" % prog, upload_path)
     for url in urls:
         dom = domain_of(url if "://" in url else "https://" + url)
         if dom in PAYMENT_DOMAINS:
             ctx.deny("network call to a payment domain (%s)" % prog, url)
             continue
         if data:
-            if domain_allowed(dom, ctx.scope):
+            if upload_file is not None:
+                # Sending a (non-credential) local file out: a human
+                # should see which file and which host -- ask, even
+                # for a non-allowlisted host (the file is the risk,
+                # and legit uploads exist).
+                if upload_path and gc.is_credential_path(upload_path):
+                    continue  # already denied above
+                ctx.ask("file upload via %s (%s) to %s"
+                        % (prog, upload_file, dom or url), url)
+            elif domain_allowed(dom, ctx.scope):
                 ctx.ask("network write (%s %s)" % (prog, method or "POST-data"), url)
             else:
                 ctx.deny("network write to a non-allowlisted host", url)
@@ -674,6 +728,9 @@ def analyse_git(ctx, argv):
         rest = argv[2:]
         if any("://" in a or a.startswith("git@") for a in rest):
             ctx.ask("git push to an explicit URL (new remote?)", " ".join(argv)[:200])
+        elif "--mirror" in rest:
+            ctx.ask("git push --mirror (mirrors ALL refs, deletions included)",
+                    " ".join(argv)[:200])
         else:
             # Only the remote token (first non-flag arg) is a remote;
             # the branch name after it must not trigger this rule.
@@ -707,6 +764,9 @@ def analyse_package_manager(ctx, argv):
         ctx.ask("%s install (new supply-chain code)" % prog, " ".join(argv)[:200])
     elif sub in ("uninstall", "remove", "rm"):
         ctx.ask("%s uninstall" % prog, " ".join(argv)[:200])
+    elif sub == "publish" and prog in ("npm", "yarn", "pnpm"):
+        ctx.ask("%s publish (a release leaves the machine)" % prog,
+                " ".join(argv)[:200])
     elif prog == "brew" and sub in ("install", "upgrade"):
         ctx.ask("brew %s" % sub, " ".join(argv)[:200])
 
@@ -772,8 +832,32 @@ def analyse_gh(ctx, argv):
         elif any(a in ("-f", "--field", "--input") for a in argv):
             ctx.ask("gh api with a request body (possible write)", joined[:200])
         return
-    if len(argv) > 1 and argv[1] in ("repo", "pr", "release") and len(argv) > 2 and argv[2] in ("create", "fork", "merge", "delete", "clone"):
+    if len(argv) > 1 and argv[1] in ("repo", "pr", "release") and len(argv) > 2 and argv[2] in ("create", "fork", "merge", "delete", "clone", "upload"):
         ctx.ask("gh %s %s" % (argv[1], argv[2]), joined[:200])
+
+
+def analyse_twine(ctx, argv):
+    sub = argv[1] if len(argv) > 1 else ""
+    if sub == "upload":
+        ctx.ask("twine upload (a release leaves the machine)",
+                " ".join(argv)[:200])
+
+
+def analyse_cargo(ctx, argv):
+    sub = argv[1] if len(argv) > 1 else ""
+    if sub == "publish":
+        ctx.ask("cargo publish (a release leaves the machine)",
+                " ".join(argv)[:200])
+
+
+def analyse_systemctl(ctx, argv):
+    # The verb is the first non-flag token (global flags like --user
+    # come first). enable/disable change what starts at boot.
+    subs = [a for a in argv[1:] if not a.startswith("-")]
+    sub = subs[0] if subs else ""
+    if sub in ("enable", "disable"):
+        ctx.ask("systemctl %s (service persistence change)" % sub,
+                " ".join(argv)[:200])
 
 
 def analyse_stripe(ctx, argv):
@@ -807,7 +891,33 @@ def analyse_defaults(ctx, argv):
 
 
 def analyse_crontab(ctx, argv):
-    ctx.ask("crontab (scheduled persistence)", " ".join(argv)[:200])
+    # Only the state-changing forms ask: -e (edit), -r (remove all),
+    # a file argument or "-" (install a new crontab). `crontab -l`
+    # just lists and passes silently.
+    edit = remove = install = False
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "-u" and i + 1 < len(argv):
+            i += 2  # -u takes a user name; it is not an install file
+            continue
+        if a == "-e":
+            edit = True
+        elif a == "-r":
+            remove = True
+        elif re.fullmatch(r"-[a-z]+", a):
+            # Combined short flags: -el edits, -rl removes and lists.
+            if "e" in a:
+                edit = True
+            if "r" in a:
+                remove = True
+        elif a == "-":
+            install = True
+        elif not a.startswith("-"):
+            install = True
+        i += 1
+    if edit or remove or install:
+        ctx.ask("crontab (scheduled persistence)", " ".join(argv)[:200])
 
 
 def analyse_shortcuts(ctx, argv):
@@ -844,6 +954,24 @@ def analyse_open(ctx, argv):
     ctx.ask("open (launches an app / URL)", " ".join(argv)[:200])
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _remote_host(token):
+    """Host part of a remote target token -- [user@]host:path,
+    host::module/path (rsync daemon), or scheme://host/... -- or
+    None when the token is a plain local path."""
+    if "://" in token:
+        return domain_of(token) or None
+    m = re.match(r"^(?:[^@\s/:]+@)?([^:\s/]+)::", token)
+    if m:
+        return m.group(1)
+    m = re.match(r"^(?:[^@\s/:]+@)?([^:\s/]+):", token)
+    if m:
+        return m.group(1)
+    return None
+
+
 def analyse_ssh_like(ctx, argv):
     prog = os.path.basename(argv[0])
     if "-A" in argv or "--forward-agent" in argv:
@@ -857,7 +985,21 @@ def analyse_ssh_like(ctx, argv):
             if gc.is_credential_path(path):
                 ctx.deny("credential file sent via %s" % prog, path)
                 return
-    ctx.ask("%s (remote host access)" % prog, " ".join(argv)[:200])
+    if prog in ("ssh", "sftp"):
+        # Inherently remote: there is no local-only form.
+        ctx.ask("%s (remote host access)" % prog, " ".join(argv)[:200])
+        return
+    # scp / rsync: ask only when a target is actually remote. A purely
+    # local rsync copy is ordinary file work and passes silently.
+    for token in argv[1:]:
+        if token.startswith("-"):
+            continue
+        host = _remote_host(token)
+        if host and host.lower() not in LOCAL_HOSTS \
+                and not host.lower().endswith(".local"):
+            ctx.ask("%s to a remote host (%s)" % (prog, host),
+                    " ".join(argv)[:200])
+            return
 
 
 def analyse_chmod(ctx, argv):
@@ -1002,6 +1144,57 @@ def _flat_keys(obj, prefix=""):
     return keys
 
 
+# ---------------------------------------------------------------- user policy
+
+
+def policy_match_text(ctx):
+    """The text a policy rule's pattern is matched against: the raw
+    command for shell tools, the (sorted) JSON of the input otherwise."""
+    if ctx.tool in ("Bash", "PowerShell"):
+        return ctx.input.get("command", "") or ""
+    return json.dumps(ctx.input, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def apply_user_policy(ctx):
+    """Layer the optional user policy over the built-in analysis.
+
+    The policy can only tighten: any policy finding is added to the
+    built-in findings, and the final decision is the strictest of the
+    two -- a policy "allow" never removes a built-in ask/deny. A
+    malformed policy file denies every call (fail closed) and is
+    logged to the audit log."""
+    policy = gc.load_policy()
+    if policy["error"]:
+        ctx.deny("user policy file is malformed -- failing closed",
+                 "%s: %s" % (policy["path"], policy["error"]))
+        gc.append_audit({
+            "hook": "PreToolUse",
+            "note": "malformed user policy file -- failing closed",
+            "policy_path": policy["path"],
+            "error": policy["error"],
+            "session_id": ctx.event.get("session_id"),
+            "tool": ctx.tool,
+        })
+        return
+    if not policy["rules"]:
+        return
+    verdict, matched = gc.policy_verdict(
+        policy, ctx.tool, policy_match_text(ctx))
+    if verdict in ("deny", "ask"):
+        rule = next(r for r in matched if r["decision"] == verdict)
+        detail = "pattern %r" % rule["pattern_src"]
+        if rule["note"]:
+            detail += " (%s)" % rule["note"]
+        if verdict == "deny":
+            ctx.deny("user policy rule", detail)
+        else:
+            ctx.ask("user policy rule", detail)
+    elif verdict == "allow":
+        ctx.notes.append(
+            "user policy rule matched (allow) -- built-in verdict stands; "
+            "policy rules can only tighten, never loosen")
+
+
 # ---------------------------------------------------------------- evaluation
 
 
@@ -1048,6 +1241,8 @@ def evaluate(event):
         pass
     else:
         ctx.ask("unknown tool -- ask by default", "tool: %s" % tool)
+
+    apply_user_policy(ctx)
 
     decision = ctx.decision()
     reason = build_reason(ctx, decision)

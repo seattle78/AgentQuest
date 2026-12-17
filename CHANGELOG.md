@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.3.0 — 2026-12-01
+
+The Approval Gate grows up: your own rules on top of the built-in ones,
+a readable audit trail, and wider built-in coverage.
+
+### Added
+
+- **User policy file** (`plugins/approval-gate/`): an optional
+  `policy.json` (or `$APPROVAL_GATE_POLICY`) layers per-tool regex rules
+  — allow / ask / deny — over the active scope. Rules can only tighten
+  the built-in verdict, never loosen it (deny > ask > allow, strictest
+  wins); a malformed policy file fails closed — every call denied, the
+  error written to the audit log — until the file is fixed.
+- **Audit report tool** (`audit_report.py`): summarises the JSONL audit
+  log — totals by decision and by tool, plus the chronological list of
+  ask/deny events. Optional `--date YYYY-MM-DD` filter; a missing or
+  empty log is reported, not an error. Stdlib only, no network.
+- **Coverage expansion** in the gate's rule set — all ASK (a human
+  decides; legitimate use exists): `npm`/`yarn`/`pnpm publish`,
+  `gh release create`/`upload`, `twine upload`, `cargo publish`,
+  `git push --mirror`, scp/rsync to non-local hosts, curl/wget file
+  uploads (`-T`/`--upload-file`/`--data-binary @file`/`--post-file`)
+  to any host, `crontab -e`/install/`-r`, and `systemctl enable`/
+  `disable`. Uploading a credential file via curl/wget is now denied
+  explicitly, whatever the destination host.
+- Test suite grows from 90 to 137 checks: policy layering (tighten
+  works, loosening does not), malformed-policy fail-closed, every new
+  pattern with negative cases, and the audit report on a fixture log.
+
+### Changed
+
+- Fewer false positives: a purely local `rsync` copy and `crontab -l`
+  now pass silently (remote rsync targets and crontab edits still
+  ask), and `wget -T` is no longer mistaken for a curl upload flag.
+- All plugin versions aligned at 1.3.0.
+
 ## 1.2.0 — 2026-11-25
 
 First GitHub release of the kit as AgentQuest.

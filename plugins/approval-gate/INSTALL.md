@@ -144,6 +144,22 @@ tool call). Override with `GATE_AUDIT_LOG`.
 tail -f ~/.claude/approval-gate/audit.jsonl
 ```
 
+For a summary (totals by decision and by tool, plus the chronological
+ask/deny list) instead of the raw log:
+
+```sh
+python3 audit_report.py                    # or: --date YYYY-MM-DD
+```
+
+## User policy (optional, 1.3.0)
+
+Your own rules, layered over the scope: create `policy.json` next to
+`scope.json` (or point `APPROVAL_GATE_POLICY` at a file anywhere). Rules
+can only tighten the built-in verdicts, never loosen them, and a
+malformed policy file fails closed (every call denied, error logged)
+until it is fixed. Format and an example: see
+[README.md](README.md#user-policy-file-your-own-rules).
+
 ## Maintenance
 
 - Re-check your scopes whenever you update an MCP server or a skill (a

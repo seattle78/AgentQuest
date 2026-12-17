@@ -166,6 +166,113 @@ def load_scope(cwd):
     return scope
 
 
+# ---------------------------------------------------------------- user policy
+
+# Optional user-defined rules that layer over the active scope. The
+# policy can only make the gate STRICTER: the effective verdict is the
+# strictest of (built-in rules, policy rules). A policy "allow" never
+# loosens a built-in ask/deny. A malformed policy file fails closed:
+# load_policy reports the error and hook.py denies every call until the
+# file is fixed (and logs it) -- the same fail-closed stance hook.py
+# takes on any internal error.
+POLICY_DECISIONS = ("allow", "ask", "deny")
+_POLICY_SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
+
+
+def policy_path():
+    """$APPROVAL_GATE_POLICY, else policy.json next to the scope files."""
+    path = os.environ.get("APPROVAL_GATE_POLICY")
+    if path:
+        return path
+    return os.path.join(gate_dir(), "policy.json")
+
+
+def load_policy():
+    """Load and validate the user policy file.
+
+    Returns {"path", "rules", "error"}: no file -> empty rules, no
+    error (policy is optional). A file that exists but is not valid
+    JSON, is not an object with a "rules" list, or contains a rule
+    with a missing/invalid pattern or decision -> error is set and
+    rules is empty; the caller must fail closed.
+
+    Each compiled rule: {"tool": compiled regex or None (matches all
+    tools), "pattern": compiled regex, "pattern_src": original string,
+    "decision": "allow"|"ask"|"deny", "note": str}.
+    """
+    path = policy_path()
+    result = {"path": path, "rules": [], "error": None}
+    if not os.path.exists(path):
+        return result
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        result["error"] = "cannot parse policy file: %s" % exc
+        return result
+    if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+        result["error"] = "policy file must be a JSON object with a \"rules\" list"
+        return result
+    rules = []
+    for idx, raw in enumerate(data["rules"]):
+        where = "rule %d" % (idx + 1)
+        if not isinstance(raw, dict):
+            result["error"] = "%s is not an object" % where
+            return result
+        pattern = raw.get("pattern")
+        decision = raw.get("decision")
+        if not isinstance(pattern, str) or not pattern:
+            result["error"] = "%s has no \"pattern\" string" % where
+            return result
+        if decision not in POLICY_DECISIONS:
+            result["error"] = "%s has invalid \"decision\" %r (want one of %s)" % (
+                where, decision, "/".join(POLICY_DECISIONS))
+            return result
+        try:
+            pattern_re = re.compile(pattern)
+        except re.error as exc:
+            result["error"] = "%s pattern does not compile: %s" % (where, exc)
+            return result
+        tool_re = None
+        tool = raw.get("tool", "*")
+        if tool not in (None, "*"):
+            if not isinstance(tool, str):
+                result["error"] = "%s \"tool\" is not a string" % where
+                return result
+            try:
+                tool_re = re.compile(tool)
+            except re.error as exc:
+                result["error"] = "%s tool pattern does not compile: %s" % (where, exc)
+                return result
+        rules.append({
+            "tool": tool_re,
+            "pattern": pattern_re,
+            "pattern_src": pattern,
+            "decision": decision,
+            "note": str(raw.get("note", "")),
+        })
+    result["rules"] = rules
+    return result
+
+
+def policy_verdict(policy, tool_name, text):
+    """Strictest decision among the policy rules matching this call,
+    or (None, []) when no rule matches. A rule matches when its tool
+    regex full-matches the tool name (or the rule has no tool filter)
+    and its pattern regex searches the call text."""
+    best = None
+    matched = []
+    for rule in policy.get("rules", []):
+        if rule["tool"] is not None and not rule["tool"].fullmatch(tool_name or ""):
+            continue
+        if not rule["pattern"].search(text or ""):
+            continue
+        matched.append(rule)
+        if best is None or _POLICY_SEVERITY[rule["decision"]] > _POLICY_SEVERITY[best]:
+            best = rule["decision"]
+    return best, matched
+
+
 def allowed_roots(scope, cwd):
     roots = []
     for r in scope.get("allowed_roots", ["{cwd}"]) + scope.get("extra_roots", []):
