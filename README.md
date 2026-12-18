@@ -11,6 +11,8 @@ and pushes it only after you approve the exact commit.
 
 **Case study:** [Shipping a daily AI Short through a review gate](docs/case-studies/daily-ai-short-gemini-titanium.md) — the same gate pattern (verify first, Blocking/Critical/Major must be zero) applied to a twice-a-day video publishing cadence.
 
+**Case study:** [Tuning a game with playtest bots before it ships](docs/case-studies/helix-drop-playtest-bot.md) — playtest bots caught a fairness bug no code review would have found, and the same review gate decided when the build was shippable.
+
 New in 1.2.0: the **Approval Gate** plugin. The same promise — nothing ships until you
 approve — now also guards individual tool calls. A deterministic PreToolUse hook (regexes,
 path resolution, allow-lists; no LLM, no network) decides *allow / ask / deny* for every
