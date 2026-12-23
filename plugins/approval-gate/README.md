@@ -24,7 +24,7 @@ be talked out of its decision.
 | Call | Verdict |
 |---|---|
 | Reads inside the project, `git status`, local build/test commands on the allow-list | **allow**, silently |
-| Sends and posts (mail, messages, publishes), package publishes (`npm publish`, `twine upload`, `cargo publish`, `gh release create/upload`), file writes outside the project, `git push` (incl. `--mirror`), file uploads (`curl -T`, `--data-binary @file`, `wget --post-file`), remote scp/rsync targets, cron and service persistence (`crontab -e`, `systemctl enable`, `launchctl load`), downloads that execute | **ask** — the approval screen shows the resolved target, the full arguments, and where the instruction came from |
+| Sends and posts (mail, messages, publishes), package publishes (`npm publish`, `twine upload`, `cargo publish`, `gh release create/upload`), file writes outside the project, `git push --force`, `git push --mirror`, and pushes to a URL or a non-standard remote, file uploads (`curl -T`, `--data-binary @file`, `wget --post-file`), remote scp/rsync targets, cron and service persistence (`crontab -e`, `systemctl enable`, `launchctl load`), downloads that execute | **ask** — the approval screen shows the resolved target, the full arguments, and where the instruction came from |
 | Credential reads and writes (`~/.ssh` incl. `authorized_keys`, `.env`, `~/.aws`, …), `rm -rf /`, `sudo`, pipe-to-shell (`curl … \| sh`), payment POSTs, MCP servers not on the allow-list | **deny**, no appeal |
 | Unknown tool | **ask** |
 | Any error inside the gate | **deny** (fail closed) |
@@ -45,6 +45,7 @@ A hook `deny` holds even under `--dangerously-skip-permissions`.
 | `scopes/device.json` | Device-control scope: automation always asks, shell heavily restricted, no send/payment MCP servers |
 | `scopes/research.json` | Research scope: web reading only, no MCP servers, no writes outside the notes folder |
 | `settings.json` | Settings template for the standalone (non-plugin) install |
+| `examples/try_it.py` | No-install demo: runs twelve sample tool calls through the real gate and prints the verdicts |
 | `tests/` | Test harness: `python3 tests/run_tests.py` |
 
 ## Install

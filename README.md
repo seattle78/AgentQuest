@@ -1,4 +1,4 @@
-# Conductor kit 1.3.0
+# Conductor kit 1.5.0
 
 Run many Claude Code sessions on one repository without losing track or shipping something
 nobody approved. You talk to one **conductor** window. It hands each change to its own **work
@@ -26,6 +26,14 @@ tool, and the built-in coverage now also catches package publishes (`npm publish
 `twine upload`, `cargo publish`, `gh release create/upload`), file uploads
 (`curl -T`, `--data-binary @file`, …), `git push --mirror`, and cron / service
 persistence (`crontab -e`, `systemctl enable`, `launchctl load`).
+
+New in 1.5.0: try the Approval Gate before you install anything.
+[**Try the Approval Gate in two minutes**](docs/try-approval-gate.md) runs
+twelve sample tool calls through the real gate code from a plain clone —
+no install, no hooks, nothing executed — and prints the verdict for each:
+safe work passes silently, an ordinary `git push origin main` included;
+publishes and force pushes ask; credential reads, pipe-to-shell and
+`rm -rf /` are denied outright.
 
 Open `product.html` in a browser for the one-page overview.
 
@@ -85,7 +93,7 @@ If you already have a local install, uninstall it first — see
 Troubleshooting, "Marketplace add fails" and "already installed".
 
 Local install (from a zip, for development only): unzip
-`conductor-kit-1.3.0.zip` anywhere you keep tools, then
+`conductor-kit-1.5.0.zip` anywhere you keep tools, then
 `claude plugin marketplace add ~/tools/conductor-kit` (use the absolute
 path of the folder you unzipped, the one that contains `.claude-plugin/`
 and `plugins/`), then install as above. Restart Claude Code, or start a

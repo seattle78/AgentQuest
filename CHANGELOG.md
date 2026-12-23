@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.5.0 — 2026-12-23
+
+Try the gate before you install it. (1.4.0 was a documentation-only
+step — the two case studies — and carried no release number.)
+
+### Added
+
+- **Try-it demo** (`plugins/approval-gate/examples/try_it.py`, guide:
+  `docs/try-approval-gate.md`): runs twelve sample tool calls through
+  the real gate code (`hook.evaluate`) from a plain clone — no install,
+  no hooks, nothing executed — and prints the verdict for each. State
+  and audit files go to a temp directory, and the demo now overrides
+  any pre-existing gate environment variables so the isolation always
+  holds. Exit code 0 means every verdict matched the expected one.
+- The Approval Gate README's file list now includes the demo.
+
+### Fixed
+
+- **Approval Gate README verdict table overstated `git push`.** The
+  ask row read as if every push asks; the gate actually allows an
+  ordinary push to a standard remote (`origin`/`upstream`) silently
+  and asks only for `git push --force`, `git push --mirror`, and
+  pushes to a URL or a non-standard remote. The table now says so.
+  No gate behaviour changed.
+
+### Changed
+
+- All plugin versions aligned at 1.5.0.
+
 ## 1.3.0 — 2026-12-01
 
 The Approval Gate grows up: your own rules on top of the built-in ones,
